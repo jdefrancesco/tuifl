@@ -7,8 +7,6 @@ import (
 )
 
 func TestKickVoiceEndsAndIsFinite(t *testing.T) {
-	//TODO: Replace rand.Seed with new 1.20 rand method.
-	rand.Seed(1)
 	v := NewKick(1000, 0.5)
 
 	count := 0
@@ -37,8 +35,9 @@ func TestKickVoiceEndsAndIsFinite(t *testing.T) {
 }
 
 func TestSnareAndHatEnd(t *testing.T) {
-	rand.Seed(1)
-	voices := []Voice{NewSnare(1000, 0.5), NewHat(1000, 0.5)}
+	rng1 := rand.New(rand.NewSource(1))
+	rng2 := rand.New(rand.NewSource(2))
+	voices := []Voice{NewSnareWithRand(1000, 0.5, rng1), NewHatWithRand(1000, 0.5, rng2)}
 
 	for i, v := range voices {
 		count := 0
