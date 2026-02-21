@@ -6,9 +6,9 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/muesli/termenv"
 
 	"github.com/jdefrancesco/tuifl/internal/audio/engine"
-	"github.com/jdefrancesco/tuifl/internal/audio/synth"
 	"github.com/jdefrancesco/tuifl/internal/seq"
 )
 
@@ -152,19 +152,35 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.pushPattern()
 			}
 		}
+
 	case engine.TickMsg:
 		_ = v
 	}
+
 	return m, nil
 }
 
 func (m Model) View() string {
-	titleStyle := lipgloss.NewStyle().Bold(true)
-	helpStyle := lipgloss.NewStyle().Faint(true)
+	// ANSI capability detection
+	profile := termenv.EnvColorProfile()
+	ansiOK := profile != termenv.Ascii
+
+	// styles (ONLY used when ansiOK)
+	titleStyle := lipgloss.NewStyle()
+	helpStyle := lipgloss.NewStyle()
 	boxStyle := lipgloss.NewStyle().Padding(0, 1)
-	curStyle := lipgloss.NewStyle().Reverse(true)
-	onStyle := lipgloss.NewStyle().Bold(true)
-	muteStyle := lipgloss.NewStyle().Faint(true)
+
+	curStyle := lipgloss.NewStyle()
+	onStyle := lipgloss.NewStyle()
+	muteStyle := lipgloss.NewStyle()
+
+	if ansiOK {
+		titleStyle = titleStyle.Bold(true)
+		helpStyle = helpStyle.Faint(true)
+		curStyle = curStyle.Reverse(true)
+		onStyle = onStyle.Bold(true)
+		muteStyle = muteStyle.Faint(true)
+	}
 
 	playhead := m.eng.Playhead()
 
@@ -179,20 +195,9 @@ func (m Model) View() string {
 		}(),
 	)
 
-	var b strings.Builder
-	b.WriteString(head + "\n")
-	b.WriteString(boxStyle.Render(m.statusMsg) + "\n\n")
-
-	// step labels
-	b.WriteString(strings.Repeat(" ", PrefixCols))
-	for s := 0; s < m.pat.Steps; s++ {
-		lbl := fmt.Sprintf("%02d", s+1)
-		if s == playhead {
-			lbl = curStyle.Render(lbl)
-		}
-		b.WriteString(lbl + " ")
-	}
-	b.WriteString("\n")
+	// ---- Compute stable prefix width using RAW (unstyled) prefixes ----
+	prefixW := 0
+	prefixRaw := make([]string, len(m.pat.Tracks))
 
 	for t := 0; t < len(m.pat.Tracks); t++ {
 		tr := m.pat.Tracks[t]
@@ -204,19 +209,54 @@ func (m Model) View() string {
 		if len(name) > 5 {
 			name = name[:5]
 		}
+		left := fmt.Sprintf("%-5s", name)
 
 		inst := tr.Inst.String()
 		vol := fmt.Sprintf("%3.0f%%", tr.Vol*100)
-
-		left := fmt.Sprintf("%-5s", name)
 		meta := fmt.Sprintf("(%-5s %s)", inst, vol)
 
-		prefix := left + " " + meta + " "
-		if t == m.selectedT {
-			prefix = curStyle.Render(prefix)
+		raw := left + " " + meta + " " // includes trailing space
+		prefixRaw[t] = raw
+
+		w := lipgloss.Width(raw)
+		if w > prefixW {
+			prefixW = w
 		}
-		if tr.Mute {
-			prefix = muteStyle.Render(prefix)
+	}
+
+	var b strings.Builder
+	b.WriteString(head + "\n")
+	b.WriteString(boxStyle.Render(m.statusMsg) + "\n\n")
+
+	// Step labels line: indent by exact prefix width
+	b.WriteString(strings.Repeat(" ", prefixW))
+	for s := 0; s < m.pat.Steps; s++ {
+		lbl := fmt.Sprintf("%02d", s+1)
+		if ansiOK && s == playhead {
+			lbl = curStyle.Render(lbl)
+		}
+		b.WriteString(lbl + " ")
+	}
+	b.WriteString("\n")
+
+	// Track rows
+	padPrefix := lipgloss.NewStyle().Width(prefixW)
+
+	for t := 0; t < len(m.pat.Tracks); t++ {
+		tr := m.pat.Tracks[t]
+
+		// CRITICAL FIX:
+		// Pad/truncate RAW text first (no ANSI), THEN apply styles.
+		rawPadded := padPrefix.Render(prefixRaw[t])
+
+		prefix := rawPadded
+		if ansiOK {
+			if t == m.selectedT {
+				prefix = curStyle.Render(prefix)
+			}
+			if tr.Mute {
+				prefix = muteStyle.Render(prefix)
+			}
 		}
 		b.WriteString(prefix)
 
@@ -224,21 +264,36 @@ func (m Model) View() string {
 			cell := " . "
 			if tr.Steps[s] {
 				cell = RenderVelCell(tr.Vels[s])
-				cell = onStyle.Render(cell)
+				if ansiOK {
+					cell = onStyle.Render(cell)
+				}
 			}
 
 			if t == m.cursorT && s == m.cursorS {
-				cell = curStyle.Render(cell)
-			} else if s == playhead {
+				if ansiOK {
+					cell = curStyle.Render(cell)
+				} else {
+					// ASCII cursor marker that preserves 3-column cell width.
+					inner := strings.TrimSpace(cell)
+					if inner == "" {
+						inner = "."
+					}
+					r := []rune(inner)
+					ch := r[0]
+					cell = fmt.Sprintf("[%c]", ch)
+				}
+			} else if s == playhead && ansiOK {
 				cell = lipgloss.NewStyle().Underline(true).Render(cell)
 			}
+
+			if !ansiOK {
+				cell = lipgloss.NewStyle().Width(3).Align(lipgloss.Center).Render(cell)
+			}
+
 			b.WriteString(cell)
 		}
 		b.WriteString("\n")
 	}
-
-	// tiny footer note showing instrument names can be helpful
-	_ = synth.InstKick
 
 	b.WriteString("\n")
 	b.WriteString(helpStyle.Render(HelpLine))
