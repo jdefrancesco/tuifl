@@ -164,6 +164,12 @@ func (m Model) View() string {
 	// ANSI capability detection
 	profile := termenv.EnvColorProfile()
 	ansiOK := profile != termenv.Ascii
+	ansiClearEOL := ""
+	if ansiOK {
+		// Reset attributes and clear to end-of-line to avoid terminal artifacts
+		// when Bubble Tea's diff renderer updates parts of a line.
+		ansiClearEOL = "\x1b[0m\x1b[K"
+	}
 
 	// styles (ONLY used when ansiOK)
 	titleStyle := lipgloss.NewStyle()
@@ -237,7 +243,7 @@ func (m Model) View() string {
 		}
 		b.WriteString(lbl + " ")
 	}
-	b.WriteString("\n")
+	b.WriteString(ansiClearEOL + "\n")
 
 	// Track rows
 	padPrefix := lipgloss.NewStyle().Width(prefixW)
@@ -261,38 +267,45 @@ func (m Model) View() string {
 		b.WriteString(prefix)
 
 		for s := 0; s < m.pat.Steps; s++ {
-			cell := " . "
+			base := " . "
 			if tr.Steps[s] {
-				cell = RenderVelCell(tr.Vels[s])
-				if ansiOK {
-					cell = onStyle.Render(cell)
+				base = RenderVelCell(tr.Vels[s])
+			}
+
+			isCursor := (t == m.cursorT && s == m.cursorS)
+			isPlayhead := (s == playhead)
+
+			// Use a visible cursor marker so the renderer repaints reliably.
+			cellText := base
+			if isCursor {
+				inner := strings.TrimSpace(base)
+				if inner == "" {
+					inner = "."
 				}
+				r := []rune(inner)
+				ch := r[0]
+				cellText = fmt.Sprintf("[%c]", ch) // fixed 3-column width
 			}
 
-			if t == m.cursorT && s == m.cursorS {
-				if ansiOK {
-					cell = curStyle.Render(cell)
-				} else {
-					// ASCII cursor marker that preserves 3-column cell width.
-					inner := strings.TrimSpace(cell)
-					if inner == "" {
-						inner = "."
-					}
-					r := []rune(inner)
-					ch := r[0]
-					cell = fmt.Sprintf("[%c]", ch)
+			if ansiOK {
+				// Compose a single style per cell to avoid nested SGR resets.
+				st := lipgloss.NewStyle()
+				if tr.Steps[s] {
+					st = st.Bold(true)
 				}
-			} else if s == playhead && ansiOK {
-				cell = lipgloss.NewStyle().Underline(true).Render(cell)
+				if isPlayhead {
+					st = st.Underline(true)
+				}
+				if isCursor {
+					st = st.Reverse(true)
+				}
+				b.WriteString(st.Render(cellText))
+			} else {
+				cellText = lipgloss.NewStyle().Width(3).Align(lipgloss.Center).Render(cellText)
+				b.WriteString(cellText)
 			}
-
-			if !ansiOK {
-				cell = lipgloss.NewStyle().Width(3).Align(lipgloss.Center).Render(cell)
-			}
-
-			b.WriteString(cell)
 		}
-		b.WriteString("\n")
+		b.WriteString(ansiClearEOL + "\n")
 	}
 
 	b.WriteString("\n")
