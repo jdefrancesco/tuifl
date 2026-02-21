@@ -1,4 +1,4 @@
-module github.com/jdefrancesco/tui-fl
+module github.com/jdefrancesco/tuifl
 
 go 1.25.0
 
